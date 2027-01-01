@@ -7,11 +7,11 @@ import base64
 import html
 import io
 import json
-from pathlib import Path
+from datetime import datetime
 from typing import Any
 
 from .analysis import LABELS, KEY_METRICS, EXPERIMENT_METRICS
-from .data import FIELDS
+from .data import FIELDS, COUNTS, DIMENSIONS
 
 CSS = """
 :root{color-scheme:dark;--bg:#101822;--panel:#172434;--muted:#a9bacb;--text:#eef5fd;--accent:#69e0c3;--line:#314255}
@@ -130,13 +130,79 @@ def report_csv(data: dict) -> str:
     return csv_rows(rows, fields)
 
 
+def history_csv(data: dict) -> str:
+    fields = list(FIELDS) + ["age_hours", "selected_for_post", "interval_from", "interval_hours"]
+    fields.extend(m for m in LABELS if m not in FIELDS and m != "views_per_hour")
+    fields.extend(f + "_delta" for f in COUNTS)
+    fields.extend(("views_interval_rate", "follows_interval_rate", "correction_metrics"))
+    return csv_rows(data.get("history", []), fields)
+
+
+def segment_html(segments: list[dict]) -> str:
+    parts = ['<h2>Creator segments</h2><p class="muted">Compare stable manual series, formats, hooks and calls to action within each platform. These are observational associations, not causes.</p>']
+    if not segments:
+        parts.append('<div class="notice">No labels in the selected sample. Add series, format, hook or cta to your snapshot rows.</div>')
+    for item in segments:
+        parts.append(f'<section class="section-panel"><h3>{esc(item["platform"])} / {esc(item["dimension"])}</h3><p class="muted">Labeled {item["labeled_posts"]} / {item["total_posts"]} posts. Unlabeled posts remain visible.</p>')
+        rows = []
+        for label in item["labels"]:
+            for name in ("views", "follows_per_1k_reach", "follows_per_1k_views", "shares_per_1k_views", "mean_watch_percent", "skip_percent", "completion_percent"):
+                st = label["metrics"][name]
+                rows.append('<tr>'+cell(label["label"] or "(unlabeled)")+cell(LABELS[name])+cell(label["posts"])+cell(st["n"])+cell(st["median"])+cell(st["p25"])+cell(st["p75"])+cell(label["age_min"])+cell(label["age_max"])+'</tr>')
+        parts.append(section_table([("Label",False),("Metric",False),("Posts",True),("Valid n",True),("Median",True),("P25",True),("P75",True),("Min age",True),("Max age",True)], rows))
+        parts.append('</section>')
+    return "".join(parts)
+
+
+def timeline_html(track: dict) -> str:
+    parts = ['<h2>Fixed-cohort trajectories</h2>']
+    if not track.get("checkpoints_hours", []):
+        parts.append('<div class="notice">No checkpoint trajectory requested. Use --timeline-hours 8,24,48 or set checkpoints in Studio.</div>')
+        return "".join(parts)
+    parts.append('<p>'+esc(track["note"])+'</p><p class="muted">'+esc(track["scope_note"])+'</p>')
+    checkpoints = track["checkpoints_hours"]
+    labels = [(fmt(x)+"h", True) for x in checkpoints]
+    rows = []
+    coverage = []
+    for group in track["groups"]:
+        name = group["platform"] + (" / "+group["experiment"]+" / "+group["variant"] if group["experiment"] else " / all posts")
+        values = group["checkpoint_rows"]
+        coverage.append('<tr>'+cell(name)+cell(group["posts_total"])+cell(group["complete_posts"])+cell(group["reused_snapshot_posts"])+
+                        ''.join(cell(v["observed_posts"], fmt(v["observed_posts"]) + '<br><small>actual '+fmt(v["actual_age_min"])+'–'+fmt(v["actual_age_max"])+'h*</small>') for v in values)+'</tr>')
+        for metric in ("views", "reach", "follows", "follows_per_1k_reach", "follows_per_1k_views", "shares_per_1k_views", "mean_watch_percent", "skip_percent", "completion_percent"):
+            st = [v["metrics"][metric] for v in values]
+            rows.append('<tr>'+cell(name)+cell(LABELS[metric])+cell(st[0]["n"])+''.join(cell(x["median"], fmt(x["median"])+'<br><small>IQR '+fmt(x["p25"])+'–'+fmt(x["p75"])+'</small>') for x in st)+'</tr>')
+    parts.append('<h3>Coverage</h3>'+section_table([("Group",False),("Total posts",True),("Complete posts",True),("Reused observation excluded",True)]+labels, coverage))
+    parts.append('<p class="muted">Checkpoint columns show how many posts had an eligible observed snapshot. *Actual age range is for complete posts only.</p>')
+    parts.append('<h3>Comparable medians at measured ages</h3>'+section_table([("Group",False),("Metric",False),("Fixed valid n",True)]+labels,rows))
+    return "".join(parts)
+
+
+def history_html(rows: list[dict]) -> str:
+    total = len(rows)
+    latest = sorted(rows,key=lambda r:(datetime.fromisoformat(r["captured_at"].replace("Z","+00:00")),r["platform"],r["post_id"]),reverse=True)[:100]
+    parts = [f'<h2>Snapshot history</h2><p class="muted">Showing the latest {len(latest)} of {total} observations from all valid inputs (including main-report exclusions). Full history and all adjacent deltas are in history.csv and report.json. Negative deltas can indicate platform corrections; no interpolation.</p>']
+    table = []
+    for r in latest:
+        name = r["title"] or r["post_id"]
+        table.append('<tr>'+cell(name,esc(name)+'<br><small>'+esc(r["platform"]+"/ "+r["post_id"])+'</small>')+
+                     cell(r["captured_at"])+cell(r["age_hours"])+cell(r["interval_hours"])+cell(r["views"])+
+                     cell(r["views_delta"])+cell(r["views_interval_rate"])+cell(r["follows"])+cell(r["follows_delta"])+
+                     cell(r["follows_interval_rate"])+cell(r["correction_metrics"] or "—")+
+                     cell("yes" if r["selected_for_post"] else "no")+'</tr>')
+    parts.append(section_table([("Post",False),("Captured UTC",False),("Age (h)",True),("Interval (h)",True),
+                                ("Views",True),("Views Δ",True),("Views Δ/h",True),("Follows",True),("Follows Δ",True),
+                                ("Follows Δ/h",True),("Decreased counters",False),("Selected",False)],table))
+    return "".join(parts)
+
+
 def html_report(data: dict, notices: list[str]) -> str:
     settings, counts, posts = data["settings"], data["counts"], data["posts"]
     sha = base64.b64encode(hashlib.sha256(JS.encode()).digest()).decode()
     parts = ['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
              f'<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'sha256-{sha}\'; base-uri \'none\'; form-action \'none\'">',
              '<title>ReelSignal — Local video analytics</title><style>'+CSS+'</style></head><body><main>',
-             '<header><div class="eyebrow">Offline creator analytics / v0.1.0</div><h1>ReelSignal</h1>',
+             '<header><div class="eyebrow">Offline creator analytics / v0.2.0</div><h1>ReelSignal</h1>',
              '<p>Measured snapshots. Honest comparisons. No external trackers.</p>']
     mode = "Latest available snapshot per post" if settings["age_hours"] is None else f'Age {fmt(settings["age_hours"])}h ± {fmt(settings["tolerance_hours"])}h'
     for title in [mode, f'Growth window {fmt(settings["window_hours"])}h', f'Scenario horizon {fmt(settings["forecast_hours"])}h']:
@@ -170,14 +236,16 @@ def html_report(data: dict, notices: list[str]) -> str:
     for p in data["cohorts"]:
         parts.append(f'<option value="{esc(p)}">{esc(p)}</option>')
     parts.append(f'</select></label><span class="toolbar-note"><span id="visible-count">{len(posts)}</span> visible</span></div>')
-    headers = [("Post",False), ("Platform",False), ("Age (h)",True)] + [(LABELS[m],True) for m in KEY_METRICS] + [("Observed cohort signals",False)]
+    labels_shown = [d for d in DIMENSIONS if any(r.get(d) for r in posts)]
+    headers = [("Post",False), ("Platform",False), ("Age (h)",True)] + [(d.title(),False) for d in labels_shown] + [(LABELS[m],True) for m in KEY_METRICS] + [("Observed cohort signals",False)]
     rows = []
     for r in posts:
         name = r["title"] or r["post_id"]
         signals = "<br>".join(esc(s) for s in r["signals"]) or "—"
         rows.append(f'<tr data-platform="{esc(r["platform"])}">'+cell(name,esc(name)+'<br><small>'+esc(r["post_id"])+'</small>')+cell(r["platform"])+cell(r["age_hours"])+
-                    ''.join(cell(r[m]) for m in KEY_METRICS)+cell("; ".join(r["signals"]),f'<span class="signal">{signals}</span>')+'</tr>')
+                    ''.join(cell(r.get(d) or None) for d in labels_shown)+''.join(cell(r[m]) for m in KEY_METRICS)+cell("; ".join(r["signals"]),f'<span class="signal">{signals}</span>')+'</tr>')
     parts.append(section_table(headers,rows,"post-table"))
+    parts.append(segment_html(data.get("segments", [])))
     parts.append('<h2>Recent growth and pace scenarios</h2><p class="muted">Uses the latest observed counter history, not age-selected values. Low/base/high are observed recent rates extended linearly, not statistical bounds. No promise of a second distribution wave.</p>')
     rows=[]
     for r in posts:
@@ -205,6 +273,8 @@ def html_report(data: dict, notices: list[str]) -> str:
                 rows.append('<tr>'+cell(LABELS[d["metric"]])+cell(d["baseline"])+cell(d["comparison"])+cell(d["difference"])+cell(d["relative_percent"])+cell(d["n_baseline"])+cell(d["n_comparison"])+'</tr>')
             parts.append('<p>Treatment minus baseline medians:</p>'+section_table([("Metric",False),("Baseline",False),("Comparison",False),("Delta",True),("Relative Δ %",True),("Baseline n",True),("Comparison n",True)],rows))
         parts.append('</section>')
+    parts.append(timeline_html(data.get("timeline", {})))
+    parts.append(history_html(data.get("history", [])))
     parts.append(f'<h2>Exclusions & data quality</h2><details open><summary>{len(data["excluded"])} excluded posts / {len(data["quality"])+len(notices)} notices</summary><ul>')
     for x in data["excluded"]:
         parts.append(f'<li>{esc(x["platform"])} / {esc(x["post_id"])}: {esc(x["reason"])}</li>')
@@ -215,5 +285,5 @@ def html_report(data: dict, notices: list[str]) -> str:
     parts.append('</ul></details><h2>How to read this</h2><ul>')
     parts.extend('<li>'+esc(n)+'</li>' for n in data["notes"])
     parts.append('<li>Imported data can be incomplete or revised by a platform. Verify surprising metrics against the source before acting.</li></ul>')
-    parts.append('<footer class="muted">ReelSignal 0.1.0 · local file report · not affiliated with any platform.</footer></main><script>'+JS+'</script></body></html>')
+    parts.append('<footer class="muted">ReelSignal 0.2.0 · local file report · not affiliated with any platform.</footer></main><script>'+JS+'</script></body></html>')
     return ''.join(parts)

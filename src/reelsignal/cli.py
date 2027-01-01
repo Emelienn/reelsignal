@@ -11,10 +11,11 @@ import tempfile
 from pathlib import Path
 
 from . import __version__
-from .data import FIELDS, load
+from .data import FIELDS, DIMENSIONS, load
 from .analysis import analyze
-from .report import html_report, report_csv, csv_rows
+from .report import html_report, report_csv, history_csv, csv_rows
 from .demo import demo_rows
+from .longitudinal import parse_checkpoints
 
 
 def finite_float(s: str) -> float:
@@ -47,13 +48,16 @@ def add_input(parser: argparse.ArgumentParser) -> None:
 
 
 def add_report_options(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--out", type=Path, required=True, help="Output directory (report.html, report.json, posts.csv)")
+    p.add_argument("--out", type=Path, required=True, help="Output directory (report.html, report.json, posts.csv, history.csv)")
     p.add_argument("--age-hours", type=finite_float, help="Compare one snapshot nearest this post age")
     p.add_argument("--tolerance-hours", type=finite_float, default=2, help="Maximum age mismatch (default 2)")
     p.add_argument("--window-hours", type=positive_float, default=24, help="Recent pace window from latest snapshot (default 24)")
     p.add_argument("--forecast-hours", type=finite_float, default=24, help="Linear scenario horizon (default 24; 0 disables)")
     p.add_argument("--min-reach", type=nonnegative_int, default=0, help="Exclude posts below this observed reach or missing reach (default off)")
     p.add_argument("--min-views", type=nonnegative_int, default=0, help="Exclude posts below this observed views or missing views (default off)")
+    p.add_argument("--timeline-hours", help="2–16 increasing elapsed-hour checkpoints, e.g. 8,24,48; complete-cohort analysis")
+    p.add_argument("--segment-by", choices=DIMENSIONS, action="append", help="Compare selected metadata dimension; repeat to select multiple (default all four)")
+    p.add_argument("--no-segments", action="store_true", help="Do not produce segment tables")
     p.add_argument("--force", action="store_true", help="Replace existing output files")
 
 
@@ -73,6 +77,12 @@ def parser() -> argparse.ArgumentParser:
     d = sub.add_parser("demo", help="Generate synthetic snapshots and a demo report (no actual account stats)")
     d.add_argument("--out", required=True, type=Path)
     d.add_argument("--force", action="store_true")
+    t = sub.add_parser("template", help="Create a blank canonical CSV template")
+    t.add_argument("--out", required=True, type=Path)
+    t.add_argument("--force", action="store_true")
+    st = sub.add_parser("studio", aliases=["serve"], help="Open the loopback-only browser Studio (no account or Internet access)")
+    st.add_argument("--port", type=nonnegative_int, default=8765, help="Local port, 0 chooses a free port")
+    st.add_argument("--no-open", action="store_true", help="Print address without opening the default browser")
     sub.add_parser("doctor", help="Display runtime and privacy information")
     return p
 
@@ -105,14 +115,21 @@ def json_out(obj: object) -> str:
     return json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
-def make_report(out: Path, data: dict, notices: list[str], force: bool) -> None:
-    files = [out / f for f in ("report.html", "report.json", "posts.csv")]
-    check_targets(files, force)
+REPORT_NAMES = ("report.html", "report.json", "posts.csv", "history.csv")
+
+
+def render_outputs(data: dict, notices: list[str]) -> dict[str, str]:
     data = dict(data, import_notices=notices)
-    # Prepare in memory before writing.
-    contents = [html_report(data, notices), json_out(data), report_csv(data)]
-    for path, content in zip(files, contents):
-        atomic_write(path, content)
+    return dict(zip(REPORT_NAMES, [html_report(data, notices), json_out(data),
+                                  report_csv(data), history_csv(data)]))
+
+
+def make_report(out: Path, data: dict, notices: list[str], force: bool) -> None:
+    files = [out / f for f in REPORT_NAMES]
+    check_targets(files, force)
+    contents = render_outputs(data, notices)
+    for path in files:
+        atomic_write(path, contents[path.name])
 
 
 def load_args(args):
@@ -127,16 +144,25 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         if args.command == "doctor":
-            print(f"ReelSignal {__version__} / Python {sys.version.split()[0]}\nRuntime dependencies: Python standard library only\nNetwork and accounts: not used")
+            print(f"ReelSignal {__version__} / Python {sys.version.split()[0]}\nRuntime dependencies: Python standard library only\nInternet and accounts: not used; optional Studio uses loopback HTTP only")
             return 0
+        if args.command == "template":
+            check_targets([args.out], args.force)
+            atomic_write(args.out, csv_rows([], list(FIELDS)))
+            print(f"Blank CSV template → {args.out}")
+            return 0
+        if args.command in ("studio", "serve"):
+            from .studio_server import run_studio
+            return run_studio(port=args.port, open_browser=not args.no_open)
         if args.command == "demo":
             rows = demo_rows()
             source = args.out / "synthetic-snapshots.csv"
-            report_files = [args.out / x for x in ("report.html", "report.json", "posts.csv")]
+            report_files = [args.out / x for x in REPORT_NAMES]
             check_targets([source, *report_files], args.force)
             atomic_write(source, csv_rows(rows, list(FIELDS)))
             snapshots, notices = load([source])
-            data = analyze(snapshots, age_hours=24, tolerance_hours=0, window_hours=30, forecast_hours=24)
+            data = analyze(snapshots, age_hours=24, tolerance_hours=0, window_hours=30, forecast_hours=24,
+                           timeline_hours=(8, 16, 24, 32, 40, 48))
             make_report(args.out, data, notices + ["Synthetic demo data only; no real creator metrics."], args.force)
             print(f"Synthetic demo: {data['counts']['selected']} posts, {len(snapshots)} snapshots → {args.out}")
             return 0
@@ -156,11 +182,15 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Normalized {len(snapshots)} snapshots → {args.out}")
             return 0
         if args.command == "report":
-            outputs = { (args.out / f).resolve() for f in ("report.html", "report.json", "posts.csv")}
+            outputs = { (args.out / f).resolve() for f in REPORT_NAMES}
             if any(path.resolve() in outputs for path in args.input):
                 raise ValueError("Output must not overwrite an input file")
+            if args.no_segments and args.segment_by:
+                raise ValueError("--no-segments and --segment-by are mutually exclusive")
+            dimensions = () if args.no_segments else tuple(args.segment_by or DIMENSIONS)
             data = analyze(snapshots, args.age_hours, args.tolerance_hours, args.window_hours,
-                           args.forecast_hours, args.min_reach, args.min_views)
+                           args.forecast_hours, args.min_reach, args.min_views,
+                           dimensions, parse_checkpoints(args.timeline_hours))
             make_report(args.out, data, notices, args.force)
             print(f"Selected {data['counts']['selected']}/{data['counts']['posts_total']} posts from {len(snapshots)} unique snapshots → {args.out}")
             if notices:

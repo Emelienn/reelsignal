@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="reelsignal-token" content="__STUDIO_TOKEN__">
+  <title>ReelSignal Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script defer src="/studio.js"></script>
+</head>
+<body>
+<main>
+<header>
+  <div class="brand"><div class="mark" aria-hidden="true">RS</div><div><div class="eyebrow">Creator analytics · local edition</div><h1>ReelSignal Studio</h1></div></div>
+  <p>Compare your short-form videos at the same age. Turn real observations into actionable, honest reports.</p>
+  <div class="chips"><span>v__VERSION__</span><span>Loopback only</span><span>No account</span><span>No external services</span></div>
+</header>
+<section class="layout">
+  <section class="panel">
+    <div class="step"><span>1</span><h2>Load snapshots</h2></div>
+    <p>Upload CSV or JSON with cumulative post observations. You can combine up to 16 files, 4 MiB and 5,000 rows.</p>
+    <div class="drop" id="drop-zone">
+      <label for="files">Choose CSV/JSON files</label>
+      <input id="files" type="file" accept=".csv,.json" multiple>
+      <span>or drop them here</span>
+      <ul id="file-list" aria-live="polite"><li>No files selected</li></ul>
+    </div>
+    <div class="actions"><a href="/template.csv" download>↓ Blank CSV template</a><button type="button" class="secondary" id="clear" disabled>Clear</button></div>
+    <details>
+      <summary>Import settings and custom headers</summary>
+      <div class="fields">
+        <label>CSV delimiter<select id="delimiter"><option value="auto">Auto-detect</option><option value="comma">Comma</option><option value="semicolon">Semicolon</option><option value="tab">Tab</option></select></label>
+        <label class="toggle"><input id="decimal-comma" type="checkbox"> Use decimal comma</label>
+        <label class="toggle"><input id="skip-invalid" type="checkbox"> Explicitly omit invalid rows and list them in report</label>
+      </div>
+      <label>Optional mapping JSON (canonical → source header)<textarea id="mapping" rows="5" spellcheck="false" placeholder='{"views":"Cumulative plays"}'></textarea></label>
+      <p class="hint">Required fields: platform, post_id, published_at, captured_at, at least one measured metric. Both timestamps need a timezone.</p>
+    </details>
+  </section>
+  <section class="panel">
+    <div class="step"><span>2</span><h2>Choose comparison</h2></div>
+    <div class="fields">
+      <label>Comparison mode<select id="mode"><option value="age">Same post age</option><option value="latest">Latest observation</option></select></label>
+      <label>Target age (hours)<input id="age" type="number" min="0" max="100000" step="any" value="24"></label>
+      <label>Tolerance (hours)<input id="tolerance" type="number" min="0" max="100000" step="any" value="2"></label>
+      <label>Recent pace window (hours)<input id="window" type="number" min=".01" max="100000" step="any" value="24"></label>
+      <label>Scenario horizon (hours)<input id="horizon" type="number" min="0" max="100000" step="any" value="24"></label>
+      <label>Minimum reach<input id="min-reach" type="number" min="0" step="1" value="0"></label>
+      <label>Minimum views<input id="min-views" type="number" min="0" step="1" value="0"></label>
+    </div>
+    <p class="hint">An age match uses one real observation per post, never an interpolation. Age windows and floors also apply to checkpoint trajectories.</p>
+    <label>Checkpoint ages, hours <input id="timeline" value="8,16,24,48" placeholder="8,24,48"></label>
+    <p class="hint">Optional. Complete-case trajectories keep the same posts and known metric values at every listed age.</p>
+    <fieldset><legend>Segment by (manual labels)</legend><div class="check-grid"><label><input type="checkbox" class="dimension" value="series" checked> Series</label><label><input type="checkbox" class="dimension" value="format" checked> Format</label><label><input type="checkbox" class="dimension" value="hook" checked> Hook</label><label><input type="checkbox" class="dimension" value="cta" checked> CTA</label></div></fieldset>
+  </section>
+</section>
+<section class="panel runpanel">
+  <div class="step"><span>3</span><h2>Analyze and export</h2></div>
+  <div class="actions"><button type="button" class="primary" id="run" disabled>Build report</button><button type="button" class="secondary" id="demo">Try fictional demo</button></div>
+  <div id="status" role="status" aria-live="polite" class="status">Choose files or try the synthetic demo.</div>
+  <pre id="error" role="alert" hidden></pre>
+  <div id="result" hidden>
+    <div class="cards">
+      <div><small>Valid snapshots</small><strong id="snapshot-count">—</strong></div>
+      <div><small>Selected posts</small><strong id="post-count">—</strong></div>
+      <div><small>Excluded</small><strong id="excluded-count">—</strong></div>
+      <div><small>Notices</small><strong id="notice-count">—</strong></div>
+    </div>
+    <p id="demo-indicator" class="demo" hidden>Fictional demo; these are not real creator metrics.</p>
+    <div class="actions downloads">
+      <button type="button" data-download="report.html">↓ Download HTML</button>
+      <button type="button" data-download="report.json">↓ JSON</button>
+      <button type="button" data-download="posts.csv">↓ Selected posts CSV</button>
+      <button type="button" data-download="history.csv">↓ All history CSV</button>
+    </div>
+    <p class="hint">Preview is sandboxed. The downloaded standalone HTML contains interactive sorting and search with no network assets.</p>
+    <iframe id="preview" title="Local ReelSignal report preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+  </div>
+</section>
+<footer><p>Uploaded files are read in this browser and processed by the local Python server in memory. No remote transfer or application-level persistent history. Clear the session or stop Studio when finished. Reports themselves may contain private metrics; review before sharing.</p><p>Use the CLI for larger datasets. This project is not affiliated with any platform.</p></footer>
+</main>
+</body>
+</html>
