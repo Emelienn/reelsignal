@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from statistics import median
 from typing import Any
 
-from .data import Snapshot, COUNTS
+from .data import Snapshot, COUNTS, DIMENSIONS
 
 LABELS = {
     "views": "Views", "reach": "Reach (per post)",
@@ -38,7 +38,8 @@ METRICS = tuple(LABELS)
 def ratio(num: int | float | None, den: int | float | None, factor: float) -> float | None:
     if num is None or den is None or den <= 0:
         return None
-    return num / den * factor
+    value = num / den * factor
+    return value if math.isfinite(value) else None
 
 
 def derived(s: Snapshot) -> dict[str, float | int | None]:
@@ -177,7 +178,17 @@ def experiment_results(rows: list[dict], age_hours: float | None) -> list[dict]:
 
 def analyze(snapshots: list[Snapshot], age_hours: float | None = None,
             tolerance_hours: float = 2, window_hours: float = 24,
-            forecast_hours: float = 24, min_reach: int = 0, min_views: int = 0) -> dict:
+            forecast_hours: float = 24, min_reach: int = 0, min_views: int = 0,
+            segment_by: tuple[str, ...] = DIMENSIONS, timeline_hours: tuple[float, ...] = ()) -> dict:
+    from .longitudinal import segment_rows, timeline, snapshot_history
+    for name, value in (("age_hours", age_hours), ("tolerance_hours", tolerance_hours),
+                        ("window_hours", window_hours), ("forecast_hours", forecast_hours)):
+        if value is not None and (isinstance(value, bool) or not math.isfinite(value) or not 0 <= value <= 100_000):
+            raise ValueError(f"{name} must be finite between 0 and 100000 hours")
+    if window_hours <= 0:
+        raise ValueError("window_hours must be positive")
+    if min_reach < 0 or min_views < 0:
+        raise ValueError("sample floors must be nonnegative")
     groups: dict[tuple[str, str], list[Snapshot]] = defaultdict(list)
     for snap in sorted(snapshots, key=lambda s: (*s.key, s.captured_at)):
         groups[snap.key].append(snap)
@@ -239,8 +250,10 @@ def analyze(snapshots: list[Snapshot], age_hours: float | None = None,
         notes.append("Latest-snapshot mode: unequal post ages can distort rankings. Use age matching for comparisons.")
     if not posts:
         notes.append("No posts satisfy the selected age or sample filters.")
-    return dict(schema_version=1, algorithm_version="0.1.0", settings=dict(age_hours=age_hours, tolerance_hours=tolerance_hours,
-                window_hours=window_hours, forecast_hours=forecast_hours, min_reach=min_reach, min_views=min_views),
+    return dict(schema_version=1, algorithm_version="0.2.0", settings=dict(age_hours=age_hours, tolerance_hours=tolerance_hours,
+                window_hours=window_hours, forecast_hours=forecast_hours, min_reach=min_reach, min_views=min_views,
+                segment_by=list(segment_by), timeline_hours=list(timeline_hours)),
                 counts=dict(snapshots=len(snapshots), posts_total=len(groups), selected=len(posts), excluded=len(excluded)),
                 posts=posts, excluded=excluded, cohorts=cohorts, experiments=experiment_results(posts, age_hours),
-                quality=quality, notes=notes)
+                segments=segment_rows(posts, segment_by), timeline=timeline(groups, timeline_hours, tolerance_hours, min_reach, min_views),
+                history=snapshot_history(groups, posts), quality=quality, notes=notes + ["Snapshot history includes every valid observation, including posts outside the main sample; adjacent cumulative-counter deltas are not new independent observations."])
