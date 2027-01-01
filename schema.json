@@ -17,13 +17,15 @@
         "properties": {
           "platform": {
             "type": "string",
-            "minLength": 1
+            "minLength": 1,
+            "maxLength": 128
           },
           "post_id": {
             "type": [
               "string",
               "integer"
-            ]
+            ],
+            "maxLength": 256
           },
           "published_at": {
             "type": "string",
@@ -37,19 +39,22 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 4000
           },
           "experiment": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 256
           },
           "variant": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 256
           },
           "views": {
             "type": [
@@ -155,6 +160,34 @@
             ],
             "minimum": 0,
             "maximum": 100
+          },
+          "series": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          },
+          "format": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          },
+          "hook": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
+          },
+          "cta": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 256
           }
         }
       }
@@ -183,13 +216,15 @@
             "properties": {
               "platform": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 128
               },
               "post_id": {
                 "type": [
                   "string",
                   "integer"
-                ]
+                ],
+                "maxLength": 256
               },
               "published_at": {
                 "type": "string",
@@ -203,19 +238,22 @@
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 4000
               },
               "experiment": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 256
               },
               "variant": {
                 "type": [
                   "string",
                   "null"
-                ]
+                ],
+                "maxLength": 256
               },
               "views": {
                 "type": [
@@ -321,6 +359,34 @@
                 ],
                 "minimum": 0,
                 "maximum": 100
+              },
+              "series": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 256
+              },
+              "format": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 256
+              },
+              "hook": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 256
+              },
+              "cta": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 256
               }
             }
           }

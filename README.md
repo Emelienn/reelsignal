@@ -1,9 +1,9 @@
 # ReelSignal
 **Measure short-form content with comparable snapshots, not vanity metrics.**
 
-ReelSignal is a local, dependency-free Python toolkit for creators who collect Reels, Shorts or other short-video metrics over time. Give it your CSV/JSON snapshots; it creates an interactive, single-file HTML dashboard, spreadsheet-ready CSV and structured JSON. No account login, cloud processing, telemetry, browser extension or paid API.
+ReelSignal is a local, dependency-free Python toolkit with a browser Studio for creators who collect Reels, Shorts or other short-video metrics over time. Give it your CSV/JSON snapshots; it creates an interactive, single-file HTML dashboard, selected-post CSV, complete observation history CSV and structured JSON. No account login, cloud processing, telemetry, browser extension or paid API.
 
-**Status:** v0.1.0, early release. The included demo is entirely fictional. Platform exports vary, so normalize your exports manually or map headers. This project is not affiliated with any platform.
+**Status:** v0.2.0, early release. The included demo is entirely fictional. Platform exports vary, so normalize your exports manually or map headers. This project is not affiliated with any platform.
 
 ## Why this exists
 
@@ -17,6 +17,9 @@ A two-day-old clip and a two-hour-old clip are not apples-to-apples. ReelSignal 
 | Will the rate persist? | Slow/base/fast **descriptive** scenarios from observed recent intervals, no promise |
 | Did the new structure outperform the old one? | Platform-stratified variant medians, coverage, age window and relative/absolute deltas |
 | Is the data trustworthy? | Strict input checks, visible exclusions, missing values kept unknown, dedup and correction warnings |
+| Which content format or hook worked best in my sample? | Stable creator labels, same-platform segmented medians and valid-post counts |
+| How did a fixed cohort evolve over time? | Measured checkpoint trajectories with identical posts and known metric values at every listed age |
+| Where did a counter change? | Complete chronological observation history with adjacent increments and correction flags |
 | Can I open reports on another computer? | Standalone HTML with no external assets, searchable/filterable/sortable charts and tables |
 
 ## Quick start
@@ -40,6 +43,40 @@ PYTHONPATH=src python -m reelsignal demo --out demo-output
 # Windows PowerShell
 $env:PYTHONPATH = "src"
 python -m reelsignal demo --out demo-output
+```
+
+## Browser Studio (new in 0.2)
+
+```bash
+reelsignal studio
+# Or print the local URL and open it manually:
+reelsignal studio --port 0 --no-open
+```
+
+Open the exact address printed by the command (normally `http://127.0.0.1:8765/`).
+You can select or drop CSV/JSON files, configure age matching, sample floors and
+checkpoint ages, test the synthetic demo, preview the report and download all
+four output files. No API credentials, package installs or cloud account are
+required at runtime. Start directly from a source download with
+`start-studio.sh` (Linux/macOS) or `start-studio.bat` (Windows) if Python 3.10+
+is already installed.
+
+Studio binds **only** to IPv4 loopback; there is no remote bind option.
+The local HTTP endpoint accepts only the exact Host, same-origin POSTs and a
+per-process token. It processes files in memory, does not upload to external
+services, and does not keep application-level file or report history. Use the
+session Clear button, close the browser tab and stop Studio with Ctrl+C when
+finished. The preview is sandboxed; if a browser restricts the preview,
+download and open the standalone HTML. This is a local single-user tool, not a
+public server or remotely authenticated service. See [SECURITY.md](SECURITY.md).
+
+Studio limits are 16 files, 4 MiB total UTF-8 input, 5,000 input rows, 1,000
+distinct posts and up to 32 MiB JSON response; CLI supports larger files. The
+local app does not open arbitrary file paths on the server. A blank canonical
+CSV template is available in Studio or via:
+
+```bash
+reelsignal template --out observations.csv
 ```
 
 ### Compare posts at the same age
@@ -77,6 +114,7 @@ Minimum required columns: `platform,post_id,published_at,captured_at` and at lea
 | `avg_watch_seconds` | Platform-reported mean watch time in seconds |
 | `skip_percent,completion_percent` | Platform-reported values on a 0–100 scale |
 | `experiment,variant` | Optional stable manual assignment, both populated or both blank |
+| `series,format,hook,cta` | Optional creator metadata labels (not inferred from content) |
 
 Blank cells, `null`, `N/A`, `—` represent unknown. A reported `0` is real zero. Percent fields accept `16.4%` or `16.4`, not fractions. Grouped digits with whitespace are supported (`1 234`, `1 234`). Mixed or ambiguous punctuation is rejected rather than guessed. Use `--decimal-comma` for explicitly comma-decimal inputs, and `--delimiter semicolon` for semicolon-separated exports. CSV UTF-8/BOM, semicolon, tab and comma are supported.
 
@@ -119,7 +157,12 @@ reelsignal normalize vendor.csv --mapping my-mapping.json --out canonical.json
 reelsignal report canonical.json --out my-report --age-hours 24
 ```
 
-Mapping applies across the supplied files; normalize different export formats separately before combining. Unknown columns are ignored, never guessed. Missing required headers and ambiguous aliases are errors. If rows are malformed, validation fails by default; `--skip-invalid` explicitly allows malformed rows to be omitted and listed in notices. Conflicting duplicate snapshots and changes to publication time/assignment are rejected (or later rows skipped when specifically requested). Exact duplicate snapshots are ignored, not summed.
+Mapping applies across the supplied files; normalize different export formats separately before combining. Unknown columns are ignored, never guessed. Missing required headers and ambiguous aliases are errors. If rows are malformed, validation fails by default; `--skip-invalid` explicitly allows malformed rows to be omitted and listed in notices. Conflicting duplicate snapshots and changes to publication time/assignment are rejected (or later rows skipped when specifically requested). Exact duplicate metrics are ignored, not summed. Stable creator metadata can be
+enriched later: if one snapshot has a nonblank `hook`, its other blank
+snapshots inherit that label. Creator dimension labels are literal text: blank/null means unlabeled, while e.g. `cta=none` is a real label. Conflicting nonblank labels are rejected;
+experiment assignments still must match across snapshots. Text identifiers
+and labels are limited to 128 characters (platform), 256 (post ID and labels),
+or 4,000 (title), with valid UTF-8 required.
 
 ### Capture and experiment workflow
 
@@ -130,6 +173,44 @@ Mapping applies across the supplied files; normalize different export formats se
 5. Predeclare sample floor, e.g. `--min-reach 500` for a follow-conversion analysis. Keep the same filters for both variants.
 
 ReelSignal does not perform randomization, viewer-level matching or causal attribution. Differences across posts are observational and may reflect timing, audience composition, duration, subject, recommendation changes or other factors. Variant groups with fewer than three posts carry a pilot-only warning. With exactly two variants, the one named control is chosen as baseline (otherwise lexical first). No significance test or invented success score.
+
+### Segment your actual content choices
+
+Set optional `series`, `format`, `hook`, and `cta` labels on each post:
+for example, series=fiction-series-A, format=dialogue, hook=question,
+cta=follow-reminder. These are your manual categories, not predictions.
+
+```bash
+reelsignal report observations.csv --out hook-report --age-hours 24 --segment-by hook --segment-by cta
+```
+
+The report groups only within a platform and chosen age sample. It shows
+median, interquartile range and valid n for each label, keeps unlabeled posts
+visible, and never compares unrelated networks. All populated dimensions are
+reported by default; `--no-segments` disables the tables. Treat differences as
+hypotheses for new content, not guaranteed improvements.
+
+### Track the same cohort over time
+
+```bash
+reelsignal report observations.csv --out longitudinal --age-hours 24 --tolerance-hours 1 --timeline-hours 8,16,24,48
+```
+
+Each checkpoint is an actual nearest observation within tolerance. The
+trajectory is a **complete-case** comparison: posts must have distinct
+observations at every checkpoint, and a particular metric must be known at
+every checkpoint to contribute to that metric's medians. A single observed
+snapshot cannot be counted at two checkpoint ages; such ambiguous tracks are
+excluded from the complete cohort and flagged. The checkpoint coverage table
+shows how many posts had eligible observations before enforcing the complete
+cohort, and the actual observed age range of complete posts.
+
+The timeline is independent of the single-age selection, with any requested
+sample floors applied at every checkpoint. It reports per-platform
+trajectories and experiment/variant subsets. Subset counts are not additive or
+independent from all-platform posts. Fixed cohorts limit composition changes
+but may select less representative posts with complete records. No
+interpolation, causal inference or extrapolation to unobserved ages.
 
 ### Calculations
 
@@ -146,21 +227,26 @@ For cross-platform interpretation, consult the platform's definitions. For examp
 ### Outputs
 
 - `report.html`: standalone responsive dashboard, top-five bars, searchable/sortable post comparison, growth scenarios, experiments, data notes.
-- `report.json`: canonical machine-readable report with per-post selected and latest timestamps, complete metrics, exclusions and assumptions.
-- `posts.csv`: one row per selected post, derived metrics, latest pace and scenario fields. Formula-like text in CSV is prefixed with an apostrophe to reduce spreadsheet injection risk; JSON preserves identifiers.
+- `report.json`: machine-readable report with per-post selected and latest timestamps, segments, fixed-cohort checkpoint medians, all valid observations, exclusions and assumptions.
+- `posts.csv`: one row per selected post, derived metrics, latest pace and scenario fields.
+- `history.csv`: every valid cumulative snapshot, including excluded posts, with elapsed hours since preceding observation, raw adjacent counter deltas, per-hour view/follow deltas, correction flags and selected marker. Missing adjacent counters leave deltas blank. These are not new independent observations.
 
-Outputs are not uploaded or transmitted. Input content, timestamps, labels and stats remain in generated reports; do not share live reports containing sensitive information without redaction. HTML escapes user data and includes a restrictive content security policy, static inline JavaScript hash and no external network assets. The CLI refuses existing output targets unless `--force`; symbolic links and input-file overwrite are rejected. Each output file writes via a temporary sibling and replace.
+Formula-like text in CSV is prefixed with an apostrophe to reduce spreadsheet injection risk; JSON preserves identifiers.
+
+Outputs are not uploaded or transmitted. Input content, timestamps, labels and stats remain in generated reports; do not share live reports containing sensitive information without redaction. HTML escapes user data and includes a restrictive content security policy, static inline JavaScript hash and no external network assets. CLI ages and projection horizons are bounded to 100,000 hours. The CLI refuses existing output targets unless `--force`; symbolic links and input-file overwrite are rejected. Each output file writes via a temporary sibling and replace.
 
 ### Limitations
 
 This is a local analysis tool, not an automatic scraper, social platform dashboard replacement, virality predictor or viewer-level experimentation service. It cannot reconstruct missing counters, determine audience overlap, derive account-wide follower changes, know if the platform attributes subscriptions accurately, or detect exact future search/recommendation waves. Use actual cumulative observations, verify platform metric definitions and review source data when something changes unexpectedly.
 
-Tested on Python 3.12/Linux; intended Python 3.10+ and Windows/macOS, with CI configuration provided. See [VALIDATION.md](VALIDATION.md).
+Tested on Python 3.12/Linux, actual local HTTP integration, JavaScript logic harness and offline wheel install; intended Python 3.10+ and Windows/macOS, with CI configuration provided. Studio browser rendering was not verified in the development environment. See [VALIDATION.md](VALIDATION.md).
 
 ## Development
 
 ```bash
 PYTHONPATH=src python -m unittest discover -s tests -v
+PYTHONPATH=src python -m reelsignal demo --out demo-output
+node --test tests/dashboard.test.cjs tests/studio.test.cjs
 ```
 
 [Russian quick start](README.ru.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE).
